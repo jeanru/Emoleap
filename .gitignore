@@ -1,0 +1,12 @@
+# 签名敏感信息，绝不入库
+*.jks
+*.keystore
+keystore.properties
+
+# 构建产物
+.gradle/
+build/
+app/build/
+*.apk
+local.properties
+.idea/

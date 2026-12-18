@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>EmoLeap</title>
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: rgba(14, 20, 28, 0.74);
+    --stroke: rgba(120, 170, 220, 0.28);
+    --text: #e6edf3;
+    --muted: #8fa3b8;
+    --ok: #3ddc97;
+    --warn: #ffb020;
+    --bad: #ff5d6c;
+    --accent: #6aa9ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; color: var(--text); }
+  #app { position: fixed; inset: 0; }
+  canvas { display: block; }
+
+  .hud { position: fixed; z-index: 10; pointer-events: none; }
+  .hud .card {
+    pointer-events: auto;
+    background: var(--panel);
+    border: 1px solid var(--stroke);
+    border-radius: 14px;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 8px 28px rgba(0,0,0,0.35);
+  }
+
+  #topLeft { top: 16px; left: 16px; width: 300px; }
+  #topLeft .card { padding: 14px 16px; }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: .3px; }
+  .brand .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 10px var(--bad); }
+  .brand .dot.online { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+  .brand .dot.connecting { background: var(--warn); box-shadow: 0 0 10px var(--warn); }
+  .conn { margin-top: 6px; font-size: 12px; color: var(--muted); word-break: break-all; }
+
+  .emotion { margin-top: 14px; display: flex; align-items: baseline; gap: 10px; }
+  .emotion .zh { font-size: 34px; font-weight: 800; line-height: 1; }
+  .emotion .en { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+  .conf-wrap { margin-top: 10px; height: 8px; border-radius: 6px; background: rgba(255,255,255,0.08); overflow: hidden; }
+  .conf-bar { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--ok)); transition: width .25s ease; }
+  .conf-num { margin-top: 6px; font-size: 12px; color: var(--muted); }
+
+  #bottomLeft { left: 16px; bottom: 16px; width: 300px; }
+  #bottomLeft .card { padding: 12px 16px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+  .stat { display: flex; justify-content: space-between; font-size: 13px; }
+  .stat .k { color: var(--muted); }
+  .stat .v { font-variant-numeric: tabular-nums; font-weight: 700; }
+  .transcript { margin-top: 10px; font-size: 13px; color: var(--text); min-height: 18px; line-height: 1.45; opacity: .92; }
+  .transcript::before { content: "“"; color: var(--accent); }
+  .transcript::after { content: "”"; color: var(--accent); }
+
+  #topRight { top: 16px; right: 16px; text-align: right; }
+  #topRight .card { padding: 12px 14px; display: inline-block; }
+  #vrBtn {
+    pointer-events: auto; cursor: pointer; border: 1px solid var(--stroke);
+    background: rgba(106,169,255,0.16); color: var(--text); font-weight: 700;
+    padding: 10px 16px; border-radius: 10px; font-size: 14px;
+  }
+  #vrBtn:hover { background: rgba(106,169,255,0.28); }
+  #vrBtn:disabled { opacity: .45; cursor: not-allowed; }
+  .hint { margin-top: 8px; font-size: 11px; color: var(--muted); line-height: 1.5; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%);
+    z-index: 20; padding: 8px 14px; border-radius: 10px; font-size: 13px;
+    background: rgba(20,28,38,.92); border: 1px solid var(--stroke); color: var(--text);
+    opacity: 0; transition: opacity .25s ease; pointer-events: none;
+  }
+  #toast.show { opacity: 1; }
+
+  /* 蝴蝶特效层（HUD-only 也能显示，不依赖 WebGL） */
+  #fx { position: fixed; inset: 0; z-index: 6; pointer-events: none; overflow: hidden; }
+  .butterfly {
+    position: absolute; font-size: 34px; pointer-events: auto; cursor: pointer;
+    user-select: none; filter: drop-shadow(0 0 6px currentColor);
+    animation: fly 3.2s ease-out forwards; will-change: transform, opacity;
+  }
+  @keyframes fly {
+    0%   { transform: translate(0, 20px) scale(0.4) rotate(-10deg); opacity: 0; }
+    12%  { opacity: 1; }
+    100% { transform: translate(var(--dx, 120px), var(--dy, -160px)) scale(1.15) rotate(25deg); opacity: 0; }
+  }
+
+  /* 降级横幅：云端不可用时顶部琥珀色提示 */
+  #degradedBanner {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 15;
+    background: linear-gradient(90deg, #ffb020, #ff8a00); color: #1a1206;
+    font-size: 13px; font-weight: 700; text-align: center; padding: 6px 12px;
+    transform: translateY(-100%); transition: transform .3s ease; pointer-events: none;
+  }
+  #degradedBanner.show { transform: translateY(0); }
+
+  .source-tag {
+    display: inline-block; margin-top: 8px; font-size: 11px; color: var(--muted);
+    border: 1px solid var(--stroke); border-radius: 6px; padding: 1px 6px;
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<div class="hud" id="topLeft">
+  <div class="card">
+    <div class="brand"><span class="dot" id="connDot"></span><span>EmoLeap</span></div>
+    <div class="conn" id="connText">连接中…</div>
+    <div class="emotion">
+      <div class="zh" id="emoZh">平静</div>
+      <div class="en" id="emoEn">neutral</div>
+    </div>
+    <div class="conf-wrap"><div class="conf-bar" id="confBar"></div></div>
+    <div class="conf-num" id="confNum">置信度 0%</div>
+    <div class="source-tag" id="srcTag">来源 —</div>
+  </div>
+</div>
+
+<div class="hud" id="topRight">
+  <div class="card">
+    <button id="vrBtn">进入 VR</button>
+    <div class="hint">按键 1–7 本地预览表情<br/>点头显 / 手柄均可</div>
+  </div>
+</div>
+
+<div class="hud" id="bottomLeft">
+  <div class="card">
+    <div class="stats">
+      <div class="stat"><span class="k">Score</span><span class="v" id="stScore">0</span></div>
+      <div class="stat"><span class="k">Round</span><span class="v" id="stRound">0/0</span></div>
+      <div class="stat"><span class="k">Combo</span><span class="v" id="stCombo">x0</span></div>
+      <div class="stat"><span class="k">Acc</span><span class="v" id="stAcc">0%</span></div>
+    </div>
+    <div class="transcript" id="transcript"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<div id="degradedBanner">⚠ 本地模式 · 云端不可用（结果来自 S3 本地推理）</div>
+<div id="fx"></div>
+
+<script type="module">
+import * as THREE from './vendor/three.module.js';
+
+/* ------------------------------------------------------------------ *
+ * 表情参数表：颜色 + 五官形态 + 动效
+ * ------------------------------------------------------------------ */
+const EMOTIONS = {
+  neutral:   { zh: '平静', color: 0xf4c98a, accent: 0x8fa3b8, eye: 1.00, brow: 0.00, lift: 0.00, curve: 0.0, open: 0.00, tilt: 0.00, bounce: 0.02, speed: 1.4, shake: 0.0 },
+  happy:     { zh: '开心', color: 0xffd166, accent: 0xff8fab, eye: 0.88, brow: 0.16, lift: 0.02, curve: 1.0, open: 0.00, tilt: 0.00, bounce: 0.14, speed: 2.4, shake: 0.0 },
+  sad:       { zh: '难过', color: 0x7aa2ff, accent: 0x5c6bc0, eye: 0.94, brow: -0.32, lift: -0.02, curve: -1.0, open: 0.00, tilt: 0.00, bounce: 0.0, speed: 1.0, shake: 0.0 },
+  angry:     { zh: '生气', color: 0xff6b6b, accent: 0xd7263d, eye: 0.80, brow: 0.50, lift: -0.04, curve: -0.6, open: 0.12, tilt: 0.00, bounce: 0.02, speed: 3.0, shake: 0.06 },
+  surprised: { zh: '惊讶', color: 0xc792ea, accent: 0x9c6bff, eye: 1.38, brow: 0.06, lift: 0.07, curve: 0.0, open: 1.00, tilt: 0.00, bounce: 0.18, speed: 2.0, shake: 0.0 },
+  disgusted: { zh: '厌恶', color: 0x9ccc65, accent: 0x66bb6a, eye: 0.86, brow: 0.30, lift: 0.00, curve: -0.3, open: 0.16, tilt: 0.42, bounce: 0.0, speed: 1.6, shake: 0.02 },
+  fearful:   { zh: '害怕', color: 0x4dd0e1, accent: 0x26c6da, eye: 1.42, brow: 0.02, lift: 0.08, curve: 0.0, open: 0.82, tilt: 0.00, bounce: 0.05, speed: 2.2, shake: 0.09 },
+};
+const EN_TO_KEY = { neutral:'neutral', happy:'happy', sad:'sad', angry:'angry', surprised:'surprised', disgusted:'disgusted', fearful:'fearful' };
+
+/* ------------------------------------------------------------------ *
+ * 状态
+ * ------------------------------------------------------------------ */
+const state = {
+  emotion: 'neutral',
+  confidence: 0,
+  score: 0, round: 0, total: 0, combo: 0, accuracy: 0,
+  transcript: '',
+  phase: 'idle',
+};
+
+/* ------------------------------------------------------------------ *
+ * Three.js 场景
+ * ------------------------------------------------------------------ */
+const container = document.getElementById('app');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0f14);
+scene.fog = new THREE.Fog(0x0b0f14, 6, 14);
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 100);
+camera.position.set(0, 1.3, 3.5);
+camera.lookAt(0, 1.2, 0);
+
+/* WebGL 可能被环境禁用（无头浏览器/显卡驱动缺失）；失败则降级为 HUD-only，
+   仍保留 WS 事件、表情文字/分数更新，不影响功能联调。 */
+let renderer = null;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.xr.enabled = true;
+  container.appendChild(renderer.domElement);
+} catch (err) {
+  console.warn('WebGL 不可用，进入 HUD-only 模式', err);
+  showNoWebGL();
+}
+
+function showNoWebGL() {
+  const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;inset:0;z-index:5;display:flex;align-items:center;' +
+    'justify-content:center;flex-direction:column;gap:8px;color:#8fa3b8;' +
+    'font-size:14px;text-align:center;padding:24px;line-height:1.6;';
+  d.textContent = '当前环境无法创建 WebGL，已进入 HUD-only 模式。情绪与分数仍会实时更新。';
+  document.body.appendChild(d);
+}
+
+/* 灯光 */
+const hemi = new THREE.HemisphereLight(0xbcd4ff, 0x1a2230, 0.9);
+scene.add(hemi);
+const dir = new THREE.DirectionalLight(0xffffff, 1.6);
+dir.position.set(2.5, 4, 3);
+scene.add(dir);
+const rim = new THREE.PointLight(0x6aa9ff, 12, 12, 2);
+rim.position.set(-2.4, 2.2, -2.0);
+scene.add(rim);
+
+/* ------------------------------------------------------------------ *
+ * 头像
+ * ------------------------------------------------------------------ */
+const avatar = new THREE.Group();
+avatar.position.y = 1.25;
+scene.add(avatar);
+
+const skinMat = new THREE.MeshStandardMaterial({ color: EMOTIONS.neutral.color, roughness: 0.55, metalness: 0.05 });
+const head = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 64), skinMat);
+head.scale.set(1, 1.02, 0.96);
+avatar.add(head);
+
+const eyeWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf7fafc, roughness: 0.35 });
+const pupilMat = new THREE.MeshStandardMaterial({ color: 0x11161d, roughness: 0.25 });
+const eyes = [];
+for (const dx of [-0.33, 0.33]) {
+  const w = new THREE.Mesh(new THREE.SphereGeometry(0.17, 24, 24), eyeWhiteMat);
+  w.position.set(dx, 0.16, 0.84);
+  const p = new THREE.Mesh(new THREE.SphereGeometry(0.075, 18, 18), pupilMat);
+  p.position.set(dx, 0.14, 0.985);
+  avatar.add(w, p);
+  eyes.push({ w, p, base: dx });
+}
+
+const browMat = new THREE.MeshStandardMaterial({ color: 0x2a3340, roughness: 0.5 });
+const brows = [];
+for (const dx of [-0.33, 0.33]) {
+  const b = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.055, 0.055), browMat);
+  b.position.set(dx, 0.44, 0.88);
+  avatar.add(b);
+  brows.push({ mesh: b, base: dx });
+}
+
+/* 嘴：半圆环 + 张嘴椭圆 */
+const mouthMat = new THREE.MeshStandardMaterial({ color: 0x2a3340, roughness: 0.5 });
+const smileArc = new THREE.Mesh(new THREE.TorusGeometry(0.30, 0.05, 10, 40, Math.PI), mouthMat);
+smileArc.position.set(0, -0.30, 0.90);
+avatar.add(smileArc);
+
+const mouthOpen = new THREE.Mesh(
+  new THREE.SphereGeometry(0.16, 20, 20),
+  new THREE.MeshStandardMaterial({ color: 0x141a22, roughness: 0.6 })
+);
+mouthOpen.position.set(0, -0.34, 0.86);
+mouthOpen.scale.set(1, 1.3, 0.5);
+mouthOpen.visible = false;
+avatar.add(mouthOpen);
+
+/* 地环 */
+const ringMat = new THREE.MeshStandardMaterial({ color: EMOTIONS.neutral.accent, emissive: EMOTIONS.neutral.accent, emissiveIntensity: 0.6, roughness: 0.4 });
+const ring = new THREE.Mesh(new THREE.TorusGeometry(1.9, 0.015, 8, 120), ringMat);
+ring.rotation.x = -Math.PI / 2;
+ring.position.y = 0.02;
+scene.add(ring);
+
+/* 道具（Tripo 生成物的占位：随情绪变色/转动的多面体） */
+const propMat = new THREE.MeshStandardMaterial({ color: EMOTIONS.neutral.accent, roughness: 0.25, metalness: 0.35, emissive: EMOTIONS.neutral.accent, emissiveIntensity: 0.15 });
+const prop = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34, 0), propMat);
+prop.position.set(1.85, 1.5, -0.2);
+scene.add(prop);
+
+/* 星点背景 */
+const starGeo = new THREE.BufferGeometry();
+const starCount = 260;
+const starPos = new Float32Array(starCount * 3);
+for (let i = 0; i < starCount; i++) {
+  starPos[i*3]   = (Math.random() - 0.5) * 30;
+  starPos[i*3+1] = Math.random() * 12 - 1;
+  starPos[i*3+2] = (Math.random() - 0.5) * 30 - 4;
+}
+starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0x35506b, size: 0.05, transparent: true, opacity: 0.7 }));
+scene.add(stars);
+
+/* ------------------------------------------------------------------ *
+ * 表情应用
+ * ------------------------------------------------------------------ */
+let current = { ...EMOTIONS.neutral };
+const target = { ...EMOTIONS.neutral };
+let colorFrom = new THREE.Color(EMOTIONS.neutral.color);
+let colorTo = new THREE.Color(EMOTIONS.neutral.color);
+let accentFrom = new THREE.Color(EMOTIONS.neutral.accent);
+let accentTo = new THREE.Color(EMOTIONS.neutral.accent);
+let morphT = 1;
+
+function applyEmotion(name, confidence, meta = {}) {
+  const key = EN_TO_KEY[name] || 'neutral';
+  const cfg = EMOTIONS[key] || EMOTIONS.neutral;
+  state.emotion = key;
+  state.confidence = typeof confidence === 'number' ? confidence : 0;
+  if (meta.transcript !== undefined) state.transcript = meta.transcript;
+  if (meta.source) state.source = meta.source;
+
+  colorFrom.copy(skinMat.color);
+  accentFrom.copy(ringMat.color);
+  colorTo.set(cfg.color);
+  accentTo.set(cfg.accent);
+  Object.assign(target, cfg);
+  morphT = 0;
+
+  updateHUD();
+}
+
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+function updateMorph(dt) {
+  if (morphT < 1) morphT = Math.min(1, morphT + dt * 3.2);
+  const t = morphT * morphT * (3 - 2 * morphT); // smoothstep
+
+  current.eye = lerp(current.eye, target.eye, 0.12);
+  current.brow = lerp(current.brow, target.brow, 0.12);
+  current.lift = lerp(current.lift, target.lift, 0.12);
+  current.curve = lerp(current.curve, target.curve, 0.12);
+  current.open = lerp(current.open, target.open, 0.15);
+  current.tilt = lerp(current.tilt, target.tilt, 0.12);
+  current.bounce = lerp(current.bounce, target.bounce, 0.1);
+  current.shake = lerp(current.shake, target.shake, 0.1);
+  current.speed = lerp(current.speed, target.speed, 0.1);
+
+  skinMat.color.copy(colorFrom).lerp(colorTo, t);
+  const ac = accentFrom.clone().lerp(accentTo, t);
+  ringMat.color.copy(ac);
+  ringMat.emissive.copy(ac);
+  propMat.color.copy(ac);
+  propMat.emissive.copy(ac);
+  rim.color.copy(ac);
+
+  for (const e of eyes) {
+    e.w.scale.setScalar(current.eye);
+    e.p.scale.setScalar(current.eye);
+    e.p.position.y = 0.14 + (current.eye - 1) * 0.05;
+  }
+  brows[0].mesh.rotation.z = current.brow;
+  brows[1].mesh.rotation.z = -current.brow;
+  for (const b of brows) {
+    b.mesh.position.y = 0.44 + current.lift;
+  }
+
+  /* 嘴角：curve>0 微笑(∪)，<0 皱眉(∩)；neutral 压平 */
+  if (current.open > 0.2) {
+    smileArc.visible = false;
+    mouthOpen.visible = true;
+    mouthOpen.scale.set(1 + current.open * 0.2, 1.3 * current.open, 0.5);
+  } else {
+    smileArc.visible = true;
+    mouthOpen.visible = false;
+    const flatten = Math.abs(current.curve) < 0.12 ? 0.14 : 1;
+    smileArc.scale.set(1, flatten, 1);
+    smileArc.rotation.z = (current.curve >= 0 ? Math.PI : 0) + current.tilt;
+    smileArc.position.y = -0.30 + (current.curve < 0 ? 0.04 : 0);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 动画
+ * ------------------------------------------------------------------ */
+const clock = new THREE.Clock();
+function animate() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+
+  updateMorph(dt);
+
+  const bob = Math.sin(t * current.speed) * 0.04 * (1 + current.bounce * 4);
+  avatar.position.y = 1.25 + bob;
+  avatar.rotation.z = Math.sin(t * 26) * current.shake;
+  avatar.rotation.y = Math.sin(t * 0.6) * 0.10;
+  head.rotation.x = Math.sin(t * 0.9) * 0.03;
+
+  prop.rotation.x += dt * 1.3;
+  prop.rotation.y += dt * 0.9;
+  const pulse = 1 + Math.sin(t * 3) * 0.06 * (1 + current.bounce * 3);
+  prop.scale.setScalar(pulse);
+  prop.position.y = 1.5 + Math.sin(t * 1.6) * 0.08;
+
+  ring.rotation.z += dt * 0.25;
+  stars.rotation.y += dt * 0.01;
+
+  if (renderer) renderer.render(scene, camera);
+}
+if (renderer) {
+  renderer.setAnimationLoop(animate);
+} else {
+  setInterval(animate, 33); // HUD-only：仍驱动表情状态机
+}
+
+addEventListener('resize', () => {
+  if (!renderer || renderer.xr.isPresenting) return;
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+/* ------------------------------------------------------------------ *
+ * HUD
+ * ------------------------------------------------------------------ */
+const el = {
+  dot: document.getElementById('connDot'),
+  conn: document.getElementById('connText'),
+  zh: document.getElementById('emoZh'),
+  en: document.getElementById('emoEn'),
+  confBar: document.getElementById('confBar'),
+  confNum: document.getElementById('confNum'),
+  score: document.getElementById('stScore'),
+  round: document.getElementById('stRound'),
+  combo: document.getElementById('stCombo'),
+  acc: document.getElementById('stAcc'),
+  transcript: document.getElementById('transcript'),
+  toast: document.getElementById('toast'),
+  srcTag: document.getElementById('srcTag'),
+  degradedBanner: document.getElementById('degradedBanner'),
+  fx: document.getElementById('fx'),
+};
+
+function updateHUD() {
+  const cfg = EMOTIONS[state.emotion] || EMOTIONS.neutral;
+  el.zh.textContent = cfg.zh;
+  el.en.textContent = state.emotion;
+  const pct = Math.round(state.confidence * 100);
+  el.confBar.style.width = pct + '%';
+  el.confNum.textContent = '置信度 ' + pct + '%';
+  el.score.textContent = state.score;
+  el.round.textContent = state.round + '/' + state.total;
+  el.combo.textContent = 'x' + state.combo;
+  el.acc.textContent = state.accuracy + '%';
+  el.transcript.textContent = state.transcript || '';
+}
+
+function setConn(status, detail) {
+  el.dot.classList.remove('online', 'connecting');
+  if (status === 'online') el.dot.classList.add('online');
+  else if (status === 'connecting') el.dot.classList.add('connecting');
+  el.conn.textContent = detail || (status === 'online' ? '已连接网关' : status === 'connecting' ? '连接中…' : '未连接');
+}
+
+let toastTimer = 0;
+function toast(msg) {
+  el.toast.textContent = msg;
+  el.toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.toast.classList.remove('show'), 1400);
+}
+
+/* ------------------------------------------------------------------ *
+ * 来源 / 降级 / 蝴蝶特效 / 击中回传
+ * ------------------------------------------------------------------ */
+const SOURCE_LABEL = {
+  s3: 'S3 本地', cloud: '云端', arbitrated: '仲裁确认',
+  qwen: '云端', local: '本地',
+};
+function setSource(src) {
+  if (src) state.source = src;
+  const label = SOURCE_LABEL[state.source] || state.source || '—';
+  el.srcTag.textContent = '来源 ' + label;
+}
+function setDegraded(on) {
+  state.degraded = !!on;
+  el.degradedBanner.classList.toggle('show', state.degraded);
+}
+function spawnButterfly(name) {
+  const cfg = EMOTIONS[EN_TO_KEY[name] || 'neutral'] || EMOTIONS.neutral;
+  const color = '#' + cfg.accent.toString(16).padStart(6, '0');
+  const b = document.createElement('div');
+  b.className = 'butterfly';
+  b.textContent = '🦋';
+  b.style.color = color;
+  b.style.left = (innerWidth / 2 + (Math.random() - 0.5) * 140) + 'px';
+  b.style.top = (innerHeight / 2 + (Math.random() - 0.5) * 100) + 'px';
+  b.style.setProperty('--dx', ((Math.random() - 0.3) * 280) + 'px');
+  b.style.setProperty('--dy', (-(120 + Math.random() * 140)) + 'px');
+  b.addEventListener('click', (e) => { e.stopPropagation(); sendHit(name); b.remove(); });
+  el.fx.appendChild(b);
+  setTimeout(() => b.remove(), 3400);
+}
+function sendHit(name) {
+  const emo = name || state.emotion;
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    toast('未连接网关，击中无法回传');
+    return;
+  }
+  ws.send(JSON.stringify({ v: 2, type: 'score', session: SESSION, hit: true, emotion: emo }));
+  toast('击中！回传 ' + (EMOTIONS[emo] || EMOTIONS.neutral).zh);
+}
+/* 点击 3D 区域也算一次击中（HUD-only 同样有效） */
+container.addEventListener('click', () => sendHit());
+
+/* ------------------------------------------------------------------ *
+ * WebSocket → 网关 /ws/events/{session}?role=vr
+ * ------------------------------------------------------------------ */
+const params = new URLSearchParams(location.search);
+const SESSION = params.get('session') || 'default';
+const HOST = params.get('host') || location.hostname || 'localhost';
+const PORT = params.get('port') || '8000';
+const PROTO = location.protocol === 'https:' ? 'wss' : 'ws';
+const WS_URL = `${PROTO}://${HOST}:${PORT}/ws/events/${SESSION}?role=vr`;
+
+let ws = null;
+let retry = 0;
+let pingTimer = null;
+
+function connect() {
+  setConn('connecting', '连接中… ' + WS_URL);
+  try {
+    ws = new WebSocket(WS_URL);
+  } catch (e) {
+    scheduleReconnect();
+    return;
+  }
+  ws.onopen = () => {
+    retry = 0;
+    setConn('online', '已连接 ' + WS_URL);
+    startPing();
+  };
+  ws.onclose = () => {
+    setConn('offline', '连接断开，自动重连…');
+    stopPing();
+    scheduleReconnect();
+  };
+  ws.onerror = () => { /* onclose 会接手 */ };
+  ws.onmessage = (ev) => {
+    try { handleMessage(JSON.parse(ev.data)); }
+    catch (e) { /* 忽略非 JSON */ }
+  };
+}
+
+function scheduleReconnect() {
+  const delay = Math.min(10000, 800 * Math.pow(1.7, retry++));
+  setTimeout(connect, delay);
+}
+
+function startPing() {
+  stopPing();
+  pingTimer = setInterval(() => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ v: 2, type: 'ping' }));
+    }
+  }, 20000);
+}
+function stopPing() {
+  if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+}
+
+function handleMessage(msg) {
+  switch (msg.type) {
+    case 'hello':
+      setConn('online', `已连接 · session=${msg.session} · role=${msg.role}`);
+      break;
+    case 'emotion':
+      applyEmotion(msg.emotion, msg.confidence, {
+        transcript: msg.transcript || state.transcript,
+        source: msg.source,
+      });
+      setSource(msg.source);
+      setDegraded(!!msg.degraded);
+      spawnButterfly(msg.emotion);
+      toast(`情绪：${(EMOTIONS[msg.emotion] || EMOTIONS.neutral).zh}`);
+      break;
+    case 'partial':
+      if (msg.text) { state.transcript = msg.text; el.transcript.textContent = msg.text; }
+      break;
+    case 'score':
+      state.score = msg.score ?? state.score;
+      state.round = msg.round ?? state.round;
+      state.total = msg.total ?? state.total;
+      state.combo = msg.combo ?? state.combo;
+      state.accuracy = msg.accuracy ?? state.accuracy;
+      updateHUD();
+      break;
+    case 'status':
+      state.phase = msg.state || state.phase;
+      if (msg.degraded !== undefined) setDegraded(msg.degraded);
+      if (msg.emotion) applyEmotion(msg.emotion, state.confidence, {});
+      break;
+    case 'pong':
+    default:
+      break;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 本地按键预览（无网关也能看表情）：1–7
+ * ------------------------------------------------------------------ */
+const KEYMAP = { '1':'neutral','2':'happy','3':'sad','4':'angry','5':'surprised','6':'disgusted','7':'fearful' };
+addEventListener('keydown', (e) => {
+  const name = KEYMAP[e.key];
+  if (name) {
+    applyEmotion(name, 0.8, { transcript: state.transcript, source: 'local' });
+    setSource('local');
+    setDegraded(false);
+    spawnButterfly(name);
+    toast('本地预览：' + EMOTIONS[name].zh);
+  }
+});
+
+/* ------------------------------------------------------------------ *
+ * WebXR 进入按钮
+ * ------------------------------------------------------------------ */
+const vrBtn = document.getElementById('vrBtn');
+if (!renderer) {
+  vrBtn.disabled = true;
+  vrBtn.textContent = 'WebGL 不可用';
+} else if (!navigator.xr) {
+  vrBtn.disabled = true;
+  vrBtn.textContent = '浏览器无 WebXR';
+} else {
+  navigator.xr.isSessionSupported('immersive-vr').then((ok) => {
+    if (!ok) { vrBtn.disabled = true; vrBtn.textContent = '设备不支持 VR'; }
+  }).catch(() => {});
+}
+vrBtn.addEventListener('click', async () => {
+  if (!renderer || !navigator.xr) return;
+  if (renderer.xr.isPresenting) return;
+  try {
+    const session = await navigator.xr.requestSession('immersive-vr', {
+      optionalFeatures: ['local-floor', 'bounded-floor'],
+    });
+    await renderer.xr.setSession(session);
+    vrBtn.textContent = 'VR 运行中';
+    session.addEventListener('end', () => { vrBtn.textContent = '进入 VR'; });
+  } catch (err) {
+    vrBtn.textContent = '进入 VR 失败';
+    toast('无法进入 VR：' + (err && err.message ? err.message : err));
+  }
+});
+
+/* ------------------------------------------------------------------ *
+ * 启动
+ * ------------------------------------------------------------------ */
+applyEmotion('neutral', 0);
+updateHUD();
+connect();
+
+// 暴露给自动化测试
+window.__emo = { applyEmotion, state, WS_URL };
+</script>
+</body>
+</html>
